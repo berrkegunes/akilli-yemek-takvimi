@@ -1,68 +1,118 @@
-// components/DayCard.js
-// 30 günlük takvim ekranında her bir günü temsil eden kart bileşeni
+/**
+ * Yenilikçi 30 Günlük Takvim Kartı (components/DayCard.js)
+ * Gün numarası, raf ömrü rozeti, toplam günlük kalori (kcal) ve
+ * aktif öğün göstergelerini modern kart tasarımında sunar.
+ */
 
 import React from 'react';
 import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../utils/theme';
+import { COLORS, FONTS, RADIUS, SPACING, SHADOWS } from '../utils/theme';
 
 export default function DayCard({ dayNumber, meals, onPress }) {
   const activeMeals = meals.filter((m) => m.is_active === 1);
+  const breakfastActive = activeMeals.some((m) => m.meal_type === 'Kahvaltı');
+  const lunchActive = activeMeals.some((m) => m.meal_type === 'Öğle');
+  const dinnerActive = activeMeals.some((m) => m.meal_type === 'Akşam');
 
-  // O günkü yemeklerin en kısa raf ömrüne göre etiket belirle
+  // Günlük toplam kalori (kişi başı)
+  const totalCalories = activeMeals.reduce((sum, m) => sum + (Number(m.calories) || 0), 0);
+
+  const mainDishes = activeMeals.filter(
+    (m) => m.category !== 'Çorba' && m.category !== 'Pilav/Makarna' && m.category !== 'Kahvaltılık'
+  );
+  const previewDishes =
+    mainDishes.length > 0 ? mainDishes.slice(0, 2) : activeMeals.slice(0, 2);
+
   const minShelf = activeMeals.reduce(
-    (min, m) => Math.min(min, m.min_shelf_life || 30),
+    (acc, m) => Math.min(acc, m.min_shelf_life_days || 30),
     999
   );
 
-  let shelfBadge = { label: 'Uzun Ömürlü', bg: COLORS.infoLight, text: COLORS.info };
-  if (minShelf <= 3) {
-    shelfBadge = { label: 'Taze / Acil', bg: COLORS.dangerLight, text: COLORS.danger };
-  } else if (minShelf <= 7) {
-    shelfBadge = { label: 'Haftalık Taze', bg: COLORS.warningLight, text: '#B45309' };
+  let badgeText = 'Kiler / Kuru';
+  let badgeColors = COLORS.shelfLife.longTerm;
+  if (activeMeals.length === 0) {
+    badgeText = 'Boş Gün';
+    badgeColors = { bg: COLORS.surfaceAlt, text: COLORS.textMuted };
+  } else if (minShelf <= 3) {
+    badgeText = 'Acil Taze';
+    badgeColors = COLORS.shelfLife.urgent;
+  } else if (minShelf <= 10) {
+    badgeText = 'Taze Ürün';
+    badgeColors = COLORS.shelfLife.week1;
   }
 
-  const getMealSummary = (type) => {
-    const slotItems = activeMeals.filter((m) => m.meal_type === type);
-    if (slotItems.length === 0) return 'Öğün kapalı';
-    return slotItems.map((m) => m.meal_name).join(' + ');
-  };
-
   return (
-    <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.8}>
+    <TouchableOpacity
+      activeOpacity={0.84}
+      onPress={onPress}
+      style={styles.card}
+    >
+      {/* Üst Satır: Gün Numarası & Raf Ömrü */}
       <View style={styles.header}>
         <View style={styles.dayBadge}>
-          <Text style={styles.dayBadgeText}>{dayNumber}. Gün</Text>
+          <Text style={styles.dayNumber}>{dayNumber}</Text>
+          <Text style={styles.dayLabel}>. Gün</Text>
         </View>
-        {activeMeals.length > 0 && (
-          <View style={[styles.shelfPill, { backgroundColor: shelfBadge.bg }]}>
-            <Text style={[styles.shelfPillText, { color: shelfBadge.text }]}>
-              {shelfBadge.label}
-            </Text>
-          </View>
+
+        <View style={[styles.shelfBadge, { backgroundColor: badgeColors.bg }]}>
+          <Text style={[styles.shelfText, { color: badgeColors.text }]} numberOfLines={1}>
+            {badgeText}
+          </Text>
+        </View>
+      </View>
+
+      {/* Günlük Kalori Şeridi */}
+      <View style={styles.caloriePill}>
+        <Ionicons name="flame" size={12} color={COLORS.accentDark} />
+        <Text style={styles.calorieText}>{totalCalories} kcal</Text>
+      </View>
+
+      {/* Öne Çıkan Yemekler */}
+      <View style={styles.previewArea}>
+        {previewDishes.length === 0 ? (
+          <Text style={styles.emptyText}>Aktif öğün yok</Text>
+        ) : (
+          previewDishes.map((dish) => {
+            const catColor = COLORS.categories[dish.category] || {
+              bg: COLORS.surfaceAlt,
+              text: COLORS.textSecondary,
+            };
+            return (
+              <View key={dish.plan_id} style={styles.dishRow}>
+                <View style={[styles.catDot, { backgroundColor: catColor.text }]} />
+                <Text style={styles.dishName} numberOfLines={1}>
+                  {dish.meal_name}
+                </Text>
+              </View>
+            );
+          })
         )}
-        <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
       </View>
 
-      <View style={styles.row}>
-        <Text style={styles.slotLabel}>Kahvaltı:</Text>
-        <Text style={styles.slotValue} numberOfLines={1}>
-          {getMealSummary('Kahvaltı')}
-        </Text>
-      </View>
+      {/* Alt Satır: Öğün İndikatörleri */}
+      <View style={styles.footer}>
+        <View style={styles.slotPills}>
+          {[
+            { label: 'K', on: breakfastActive },
+            { label: 'Ö', on: lunchActive },
+            { label: 'A', on: dinnerActive },
+          ].map((slot) => (
+            <View
+              key={slot.label}
+              style={[styles.slotDot, slot.on ? styles.slotOn : styles.slotOff]}
+            >
+              <Text style={[styles.slotText, slot.on ? styles.slotTextOn : styles.slotTextOff]}>
+                {slot.label}
+              </Text>
+            </View>
+          ))}
+        </View>
 
-      <View style={styles.row}>
-        <Text style={styles.slotLabel}>Öğle:</Text>
-        <Text style={styles.slotValue} numberOfLines={1}>
-          {getMealSummary('Öğle')}
-        </Text>
-      </View>
-
-      <View style={styles.row}>
-        <Text style={styles.slotLabel}>Akşam:</Text>
-        <Text style={styles.slotValue} numberOfLines={1}>
-          {getMealSummary('Akşam')}
-        </Text>
+        <View style={styles.countWrap}>
+          <Text style={styles.countText}>{activeMeals.length} yemek</Text>
+          <Ionicons name="chevron-forward" size={13} color={COLORS.primaryDeep} />
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -70,64 +120,131 @@ export default function DayCard({ dayNumber, meals, onPress }) {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.card,
-    borderRadius: 16,
-    padding: 14,
-    marginBottom: 12,
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
+    borderColor: COLORS.borderLight,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+    ...SHADOWS.sm,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    marginBottom: 8,
   },
   dayBadge: {
-    backgroundColor: COLORS.primaryLight,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
+    flexDirection: 'row',
+    alignItems: 'baseline',
   },
-  dayBadgeText: {
-    color: COLORS.primaryDark,
-    fontWeight: '800',
-    fontSize: 13,
+  dayNumber: {
+    fontFamily: FONTS.extraBold,
+    fontSize: 18,
+    color: COLORS.primaryForest,
   },
-  shelfPill: {
+  dayLabel: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+  },
+  shelfBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3,
-    borderRadius: 8,
-    marginLeft: 'auto',
-    marginRight: 8,
+    borderRadius: RADIUS.full,
+    maxWidth: '58%',
   },
-  shelfPillText: {
+  shelfText: {
+    fontFamily: FONTS.bold,
+    fontSize: 9.8,
+  },
+  caloriePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: COLORS.accentLight,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.full,
+    marginBottom: 8,
+  },
+  calorieText: {
+    fontFamily: FONTS.bold,
     fontSize: 11,
-    fontWeight: '700',
+    color: COLORS.accentDark,
   },
-  row: {
+  previewArea: {
+    minHeight: 40,
+    justifyContent: 'center',
+    marginBottom: SPACING.sm,
+  },
+  dishRow: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 4,
   },
-  slotLabel: {
-    width: 68,
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.textSecondary,
+  catDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginRight: 6,
   },
-  slotValue: {
+  dishName: {
     flex: 1,
-    fontSize: 13,
-    color: COLORS.text,
-    fontWeight: '500',
+    fontFamily: FONTS.semiBold,
+    fontSize: 12,
+    color: COLORS.textPrimary,
+  },
+  emptyText: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: COLORS.textMuted,
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+  },
+  slotPills: {
+    flexDirection: 'row',
+    gap: 4,
+  },
+  slotDot: {
+    width: 20,
+    height: 20,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotOn: {
+    backgroundColor: COLORS.primaryDeep,
+  },
+  slotOff: {
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  slotText: {
+    fontFamily: FONTS.bold,
+    fontSize: 9.5,
+  },
+  slotTextOn: {
+    color: COLORS.textInverse,
+  },
+  slotTextOff: {
+    color: COLORS.textMuted,
+  },
+  countWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  countText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 11,
+    color: COLORS.textSecondary,
   },
 });

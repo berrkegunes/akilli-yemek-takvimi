@@ -1,78 +1,172 @@
-// screens/DayDetailScreen.js
-// Seçilen günün Kahvaltı, Öğle ve Akşam menülerini yönetme (Kapat/Aç, Değiştir, Ekle, Çıkar)
+/**
+ * Modern Günlük Öğün Detay Ekranı (screens/DayDetailScreen.js)
+ * - Günlük Kalori & Protein özet paneli (hedef kalori ilerleme çubuğuyla)
+ * - Her öğün için alt kalori toplamı ve tek tıkla Kapat/Aç (is_active = 0/1)
+ * - Her yemeğin altında hane kişi sayısına göre "En fazla kaç tabak/kase çıkar?" önerisi
+ * - Alerjen & profil uyumlu Değiştir / Yeni Yemek Ekle / Çıkar aksiyonları
+ */
 
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
   StyleSheet,
+  ActivityIndicator,
   Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, CATEGORY_COLORS, MEAL_TYPES } from '../utils/theme';
+import { COLORS, FONTS, RADIUS, SPACING, SHADOWS } from '../utils/theme';
+import { showAlert } from '../utils/platformAlert';
 import {
+  getDietProfileMeta,
+  getWeekForDay,
+  MEAL_TYPES,
+  MEAL_TYPE_META,
+} from '../utils/constants';
+import {
+  addMealToPlan,
   getDayMeals,
-  toggleMealSlotActive,
-  replacePlanMeal,
-  addMealToPlanSlot,
-  removePlanMealItem,
   getSafeMealsForUser,
+  removeMealFromPlan,
+  replaceMealInPlan,
+  toggleMealSlotActive,
 } from '../database/db';
-import MealSwapModal from '../components/MealSwapModal';
+import MealCard from '../components/MealCard';
+import MealPickerModal from '../components/MealPickerModal';
 
-const MEAL_ICONS = {
-  'Kahvaltı': 'sunny-outline',
-  'Öğle': 'partly-sunny-outline',
-  'Akşam': 'moon-outline',
-};
-
-export default function DayDetailScreen({ route, user }) {
-  const { dayNumber } = route.params;
-  const [dayMeals, setDayMeals] = useState([]);
+export default function DayDetailScreen({ user, route, navigation }) {
+  const initialDay = route?.params?.dayNumber || 1;
+  const [dayNumber, setDayNumber] = useState(initialDay);
+  const [dayRows, setDayRows] = useState([]);
   const [safeMeals, setSafeMeals] = useState([]);
+  const [loading, setLoading] = useState(true);
 
-  // Modal durumu (mode: 'swap' | 'add')
-  const [modalConfig, setModalConfig] = useState({
-    visible: false,
-    mode: 'swap',
-    planId: null,
-    mealType: 'Öğle',
-    title: '',
+  const householdSize = user?.household_size || 1;
+  const dietMeta = getDietProfileMeta(user?.diet_profile);
+
+  const [expandedSlots, setExpandedSlots] = useState({
+    'Kahvaltı': true,
+    'Öğle': true,
+    'Akşam': true,
   });
 
-  const loadDayData = async () => {
-    const [meals, safe] = await Promise.all([
-      getDayMeals(user.id, dayNumber),
-      getSafeMealsForUser(user.id),
-    ]);
-    setDayMeals(meals);
-    setSafeMeals(safe);
-  };
+  const [pickerState, setPickerState] = useState({
+    visible: false,
+    mode: 'replace',
+    mealType: 'Öğle',
+    planItem: null,
+    initialCategory: 'Tümü',
+  });
+
+  const loadDayData = useCallback(async () => {
+    if (!user?.id) return;
+    try {
+      const [mealsForDay, userSafeMeals] = await Promise.all([
+        getDayMeals(user.id, dayNumber),
+        getSafeMealsForUser(user.id),
+      ]);
+      setDayRows(mealsForDay);
+      setSafeMeals(userSafeMeals);
+    } catch (err) {
+      showAlert('Hata', err.message || 'Günün öğünleri yüklenemedi.');
+    } finally {
+      setLoading(false);
+    }
+  }, [user?.id, dayNumber]);
 
   useEffect(() => {
+    setLoading(true);
     loadDayData();
-  }, [dayNumber]);
+  }, [loadDayData]);
 
-  // Tüm öğünü tek tıkla kapat/aç (is_active = 0 veya 1)
-  const handleToggleSlot = async (mealType, currentlyActive) => {
-    await toggleMealSlotActive(user.id, dayNumber, mealType, !currentlyActive);
-    await loadDayData();
+  useEffect(() => {
+    navigation?.setOptions({ title: `${dayNumber}. Gün Menüsü` });
+  }, [dayNumber, navigation]);
+
+  const groupedByMealType = useMemo(() => {
+    const groups = { 'Kahvaltı': [], 'Öğle': [], 'Akşam': [] };
+    for (const row of dayRows) {
+      if (groups[row.meal_type]) {
+        groups[row.meal_type].push(row);
+      }
+    }
+    return groups;
+  }, [dayRows]);
+
+  // Günlük toplam kalori ve protein hesabı (aktif öğünler)
+  const dailyNutrition = useMemo(() => {
+    const active = dayRows.filter((r) => r.is_active === 1);
+    const totalCalories = active.reduce((s, r) => s + (Number(r.calories) || 0), 0);
+    const totalProtein = active.reduce((s, r) => s + (Number(r.protein_g) || 0), 0);
+    const target = dietMeta.targetCalories || 2000;
+    const ratio = Math.min(100, Math.round((totalCalories / target) * 100));
+    return { totalCalories, totalProtein, target, ratio };
+  }, [dayRows, dietMeta]);
+
+  const handleToggleSlot = async (mealType) => {
+    const allSlotRows = groupedByMealType[mealType] || [];
+    const activeSlotRows = allSlotRows.filter((r) => r.is_active === 1);
+
+    if (activeSlotRows.length > 0) {
+      await toggleMealSlotActive(user.id, dayNumber, mealType, false);
+      await loadDayData();
+    } else if (allSlotRows.length > 0) {
+      await toggleMealSlotActive(user.id, dayNumber, mealType, true);
+      await loadDayData();
+    } else {
+      openAddModal(mealType);
+    }
   };
 
-  // Tek bir yemeği menüden çıkar
-  const handleRemoveItem = (item) => {
-    Alert.alert(
+  const openReplaceModal = (planItem) => {
+    setPickerState({
+      visible: true,
+      mode: 'replace',
+      mealType: planItem.meal_type,
+      planItem,
+      initialCategory: planItem.category || 'Tümü',
+    });
+  };
+
+  const openAddModal = (mealType) => {
+    setPickerState({
+      visible: true,
+      mode: 'add',
+      mealType,
+      planItem: null,
+      initialCategory: mealType === 'Kahvaltı' ? 'Kahvaltılık' : 'Tümü',
+    });
+  };
+
+  const handleSelectMealFromModal = async (selectedMeal) => {
+    try {
+      if (pickerState.mode === 'replace' && pickerState.planItem) {
+        await replaceMealInPlan(pickerState.planItem.plan_id, selectedMeal.id);
+      } else {
+        await addMealToPlan(user.id, dayNumber, pickerState.mealType, selectedMeal.id);
+      }
+      setPickerState((prev) => ({ ...prev, visible: false }));
+      await loadDayData();
+    } catch (err) {
+      showAlert('Hata', err.message || 'Değişiklik kaydedilemedi.');
+    }
+  };
+
+  const handleRemoveSingleMeal = (planItem) => {
+    showAlert(
       'Yemeği Çıkar',
-      `"${item.meal_name}" yemeğini bu öğünden çıkarmak istiyor musunuz?`,
+      `"${planItem.meal_name}" yemeğini ${dayNumber}. günün ${planItem.meal_type} menüsünden çıkarmak istiyor musunuz?`,
       [
-        { text: 'Vazgeç', style: 'cancel' },
+        { text: 'İptal', style: 'cancel' },
         {
           text: 'Çıkar',
           style: 'destructive',
           onPress: async () => {
-            await removePlanMealItem(item.plan_id);
+            await removeMealFromPlan(planItem.plan_id);
             await loadDayData();
           },
         },
@@ -80,338 +174,443 @@ export default function DayDetailScreen({ route, user }) {
     );
   };
 
-  // Değiştir veya Yeni Ekle seçimi yapıldığında SQLite'a anında kaydet
-  const handleModalSelect = async (selectedMeal) => {
-    if (modalConfig.mode === 'swap' && modalConfig.planId) {
-      await replacePlanMeal(modalConfig.planId, selectedMeal.id);
-    } else if (modalConfig.mode === 'add') {
-      await addMealToPlanSlot(
-        user.id,
-        dayNumber,
-        modalConfig.mealType,
-        selectedMeal.id
-      );
-    }
-    setModalConfig((prev) => ({ ...prev, visible: false }));
-    await loadDayData();
+  const toggleExpand = (mealType) => {
+    setExpandedSlots((prev) => ({ ...prev, [mealType]: !prev[mealType] }));
   };
 
+  const weekNumber = getWeekForDay(dayNumber);
+
   return (
-    <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        {/* Gün Bilgi Kartı */}
-        <View style={styles.infoBanner}>
-          <Ionicons name="calendar" size={22} color={COLORS.primaryDark} />
-          <View style={{ marginLeft: 10, flex: 1 }}>
-            <Text style={styles.bannerTitle}>{dayNumber}. Gün Menü Yönetimi</Text>
-            <Text style={styles.bannerSub}>
-              Yapılan tüm değişiklikler Sanal Buzdolabı alışveriş listenize anında yansır.
-            </Text>
-          </View>
+    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+      {/* Gün Gezinme Çubuğu */}
+      <View style={styles.dayNavigator}>
+        <TouchableOpacity
+          onPress={() => dayNumber > 1 && setDayNumber(dayNumber - 1)}
+          disabled={dayNumber <= 1}
+          style={[styles.navArrow, dayNumber <= 1 && styles.navArrowDisabled]}
+        >
+          <Ionicons name="chevron-back" size={20} color={COLORS.primaryForest} />
+        </TouchableOpacity>
+
+        <View style={styles.navCenter}>
+          <Text style={styles.navDayTitle}>{dayNumber}. Gün Menüsü</Text>
+          <Text style={styles.navDaySub}>
+            {weekNumber}. Hafta • {householdSize} Kişilik Hane • {dietMeta.shortLabel}
+          </Text>
         </View>
 
-        {/* Kahvaltı, Öğle ve Akşam Bölümleri */}
-        {MEAL_TYPES.map((mealType) => {
-          const slotItems = dayMeals.filter((m) => m.meal_type === mealType);
-          const isSlotActive = slotItems.some((m) => m.is_active === 1);
+        <TouchableOpacity
+          onPress={() => dayNumber < 30 && setDayNumber(dayNumber + 1)}
+          disabled={dayNumber >= 30}
+          style={[styles.navArrow, dayNumber >= 30 && styles.navArrowDisabled]}
+        >
+          <Ionicons name="chevron-forward" size={20} color={COLORS.primaryForest} />
+        </TouchableOpacity>
+      </View>
 
-          return (
-            <View
-              key={mealType}
-              style={[styles.sectionCard, !isSlotActive && styles.sectionCardDisabled]}
-            >
-              {/* Öğün Başlığı ve Tek Tıkla Kapat/Aç Butonu */}
-              <View style={styles.sectionHeader}>
-                <View style={styles.sectionTitleRow}>
-                  <Ionicons
-                    name={MEAL_ICONS[mealType]}
-                    size={22}
-                    color={isSlotActive ? COLORS.primary : COLORS.textSecondary}
-                  />
-                  <Text style={styles.sectionTitle}>{mealType}</Text>
-                </View>
-
-                <TouchableOpacity
-                  style={[
-                    styles.toggleBtn,
-                    isSlotActive ? styles.toggleBtnDisable : styles.toggleBtnEnable,
-                  ]}
-                  onPress={() => handleToggleSlot(mealType, isSlotActive)}
-                >
-                  <Ionicons
-                    name={isSlotActive ? 'trash-outline' : 'refresh-outline'}
-                    size={15}
-                    color={isSlotActive ? COLORS.danger : COLORS.primaryDark}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleBtnText,
-                      { color: isSlotActive ? COLORS.danger : COLORS.primaryDark },
-                    ]}
-                  >
-                    {isSlotActive ? 'Öğünü Kapat' : 'Öğünü Aç'}
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={COLORS.primaryDeep} />
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Günlük Kalori ve Protein Özet Kartı */}
+          <LinearGradient
+            colors={COLORS.gradientHero}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.calorieCard}
+          >
+            <View style={styles.calorieTop}>
+              <View>
+                <Text style={styles.calorieLabel}>GÜNLÜK KALORİ HESABI (KİŞİ BAŞI)</Text>
+                <View style={styles.calorieBigRow}>
+                  <Text style={styles.calorieBig}>{dailyNutrition.totalCalories}</Text>
+                  <Text style={styles.calorieTarget}>
+                    / {dailyNutrition.target} kcal
                   </Text>
-                </TouchableOpacity>
+                </View>
               </View>
 
-              {/* Öğün Kapalıysa Bilgilendirme */}
-              {!isSlotActive ? (
-                <Text style={styles.disabledNotice}>
-                  Bu öğün kapatıldı. Malzemeleri alışveriş listesinden otomatik düşüldü.
+              <View style={styles.proteinPill}>
+                <Ionicons name="barbell-outline" size={14} color={COLORS.primarySoft} />
+                <Text style={styles.proteinPillText}>
+                  {dailyNutrition.totalProtein}g protein
                 </Text>
-              ) : (
-                <>
-                  {/* Menüdeki Yemekler */}
-                  {slotItems.map((item) => {
-                    const catStyle = CATEGORY_COLORS[item.category] || {
-                      bg: '#E2E8F0',
-                      text: '#334155',
-                    };
-                    return (
-                      <TouchableOpacity
-                        key={item.plan_id}
-                        style={styles.dishRow}
-                        onPress={() =>
-                          setModalConfig({
-                            visible: true,
-                            mode: 'swap',
-                            planId: item.plan_id,
-                            mealType,
-                            title: `"${item.meal_name}" Yerine Seç`,
-                          })
-                        }
-                      >
-                        <View style={{ flex: 1 }}>
-                          <Text style={styles.dishName}>{item.meal_name}</Text>
-                          <View style={styles.dishMeta}>
-                            <View style={[styles.catBadge, { backgroundColor: catStyle.bg }]}>
-                              <Text style={[styles.catBadgeText, { color: catStyle.text }]}>
-                                {item.category}
-                              </Text>
-                            </View>
-                            <Text style={styles.shelfHint}>
-                              Raf Ömrü: {item.min_shelf_life} gün
-                            </Text>
-                          </View>
-                        </View>
-
-                        {/* Değiştir ve Çıkar Butonları */}
-                        <View style={styles.actionBtns}>
-                          <TouchableOpacity
-                            style={styles.swapBtn}
-                            onPress={() =>
-                              setModalConfig({
-                                visible: true,
-                                mode: 'swap',
-                                planId: item.plan_id,
-                                mealType,
-                                title: `"${item.meal_name}" Yerine Seç`,
-                              })
-                            }
-                          >
-                            <Ionicons name="swap-horizontal" size={16} color={COLORS.info} />
-                            <Text style={styles.swapText}>Değiştir</Text>
-                          </TouchableOpacity>
-
-                          <TouchableOpacity
-                            style={styles.removeBtn}
-                            onPress={() => handleRemoveItem(item)}
-                          >
-                            <Ionicons name="close-circle-outline" size={20} color={COLORS.danger} />
-                          </TouchableOpacity>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-
-                  {/* Menüye Yeni Yemek Ekleme Butonu */}
-                  <TouchableOpacity
-                    style={styles.addBtn}
-                    onPress={() =>
-                      setModalConfig({
-                        visible: true,
-                        mode: 'add',
-                        planId: null,
-                        mealType,
-                        title: `${mealType} Menüsüne Yemek Ekle`,
-                      })
-                    }
-                  >
-                    <Ionicons name="add" size={18} color={COLORS.primaryDark} />
-                    <Text style={styles.addBtnText}>Menüye Yeni Yemek Ekle</Text>
-                  </TouchableOpacity>
-                </>
-              )}
+              </View>
             </View>
-          );
-        })}
-      </ScrollView>
 
-      {/* Yemek Değiştirme / Ekleme Modalı */}
-      <MealSwapModal
-        visible={modalConfig.visible}
-        title={modalConfig.title}
+            <View style={styles.progressTrack}>
+              <View
+                style={[styles.progressFill, { width: `${dailyNutrition.ratio}%` }]}
+              />
+            </View>
+
+            <Text style={styles.calorieFoot}>
+              {householdSize > 1
+                ? `${householdSize} kişilik aile için yemek kartlarında tencere/tabak verimleri otomatik gösteriliyor.`
+                : 'Öğün eklediğinizde veya kapattığınızda günlük kalori anlık güncellenir.'}
+            </Text>
+          </LinearGradient>
+
+          {/* Öğün Kartları (Kahvaltı, Öğle, Akşam) */}
+          {MEAL_TYPES.map((mealType) => {
+            const meta = MEAL_TYPE_META[mealType];
+            const allRows = groupedByMealType[mealType] || [];
+            const activeRows = allRows.filter((r) => r.is_active === 1);
+            const isSlotEnabled = activeRows.length > 0;
+            const isExpanded = expandedSlots[mealType];
+            const slotCalories = activeRows.reduce(
+              (s, r) => s + (Number(r.calories) || 0),
+              0
+            );
+
+            return (
+              <View key={mealType} style={styles.slotCard}>
+                <TouchableOpacity
+                  activeOpacity={0.82}
+                  onPress={() => toggleExpand(mealType)}
+                  style={styles.slotHeader}
+                >
+                  <View style={[styles.slotIconBox, { backgroundColor: meta.bg }]}>
+                    <Ionicons name={meta.icon} size={20} color={meta.color} />
+                  </View>
+
+                  <View style={styles.slotInfo}>
+                    <View style={styles.slotTitleRow}>
+                      <Text style={styles.slotTitle}>{meta.title}</Text>
+                      {isSlotEnabled ? (
+                        <View style={styles.slotKcalChip}>
+                          <Text style={styles.slotKcalText}>{slotCalories} kcal</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <Text style={styles.slotSubtitle}>
+                      {isSlotEnabled
+                        ? `${activeRows.length} yemek planlı • ${meta.subtitle}`
+                        : 'Bu öğün kapatıldı / kalori ve alışverişten düşüldü'}
+                    </Text>
+                  </View>
+
+                  <TouchableOpacity
+                    onPress={() => handleToggleSlot(mealType)}
+                    style={[
+                      styles.toggleBtn,
+                      isSlotEnabled ? styles.toggleBtnOff : styles.toggleBtnOn,
+                    ]}
+                  >
+                    <Ionicons
+                      name={isSlotEnabled ? 'close-circle-outline' : 'checkmark-circle-outline'}
+                      size={15}
+                      color={isSlotEnabled ? COLORS.danger : COLORS.primaryDark}
+                    />
+                    <Text
+                      style={[
+                        styles.toggleBtnText,
+                        { color: isSlotEnabled ? COLORS.danger : COLORS.primaryDark },
+                      ]}
+                    >
+                      {isSlotEnabled ? 'Kapat' : 'Aç'}
+                    </Text>
+                  </TouchableOpacity>
+                </TouchableOpacity>
+
+                {isExpanded ? (
+                  <View style={styles.slotBody}>
+                    {!isSlotEnabled ? (
+                      <View style={styles.disabledBox}>
+                        <Ionicons name="ban-outline" size={18} color={COLORS.textMuted} />
+                        <Text style={styles.disabledText}>
+                          Bu öğün kapalı. Günlük kaloriden ve Sanal Buzdolabı alışveriş miktarından otomatik düşüldü.
+                        </Text>
+                      </View>
+                    ) : (
+                      <>
+                        {activeRows.map((item) => (
+                          <MealCard
+                            key={item.plan_id}
+                            item={item}
+                            householdSize={householdSize}
+                            onReplace={openReplaceModal}
+                            onRemove={handleRemoveSingleMeal}
+                          />
+                        ))}
+
+                        <TouchableOpacity
+                          onPress={() => openAddModal(mealType)}
+                          style={styles.addMealBtn}
+                        >
+                          <Ionicons
+                            name="add-circle-outline"
+                            size={18}
+                            color={COLORS.primaryDeep}
+                          />
+                          <Text style={styles.addMealText}>
+                            {meta.title} Menüsüne Yemek Ekle
+                          </Text>
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      <MealPickerModal
+        visible={pickerState.visible}
+        title={
+          pickerState.mode === 'replace'
+            ? 'Yemeği Değiştir'
+            : `${MEAL_TYPE_META[pickerState.mealType]?.title || pickerState.mealType} İçin Yemek Ekle`
+        }
+        subtitle={
+          pickerState.mode === 'replace' && pickerState.planItem
+            ? `Mevcut yemek: ${pickerState.planItem.meal_name}`
+            : `${dayNumber}. gün menüsüne eklenecek yemeği seçin`
+        }
         safeMeals={safeMeals}
-        onSelect={handleModalSelect}
-        onClose={() => setModalConfig((prev) => ({ ...prev, visible: false }))}
+        householdSize={householdSize}
+        initialCategory={pickerState.initialCategory}
+        currentMealId={pickerState.planItem?.meal_id || null}
+        onSelect={handleSelectMealFromModal}
+        onClose={() => setPickerState((prev) => ({ ...prev, visible: false }))}
       />
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  scroll: {
-    padding: 16,
-    paddingBottom: 32,
-  },
-  infoBanner: {
-    flexDirection: 'row',
+  center: {
+    flex: 1,
     alignItems: 'center',
-    backgroundColor: COLORS.primaryLight,
-    padding: 14,
-    borderRadius: 14,
-    marginBottom: 16,
+    justifyContent: 'center',
   },
-  bannerTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.primaryDark,
-  },
-  bannerSub: {
-    fontSize: 12,
-    color: '#065F46',
-    marginTop: 2,
-  },
-  sectionCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    elevation: 2,
-  },
-  sectionCardDisabled: {
-    opacity: 0.72,
-    backgroundColor: '#F1F5F9',
-  },
-  sectionHeader: {
+  dayNavigator: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
-    paddingBottom: 10,
+    backgroundColor: COLORS.surface,
+    paddingHorizontal: SPACING.lg,
+    paddingVertical: SPACING.md,
     borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: COLORS.borderLight,
   },
-  sectionTitleRow: {
+  navArrow: {
+    width: 38,
+    height: 38,
+    borderRadius: 13,
+    backgroundColor: COLORS.primaryLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  navArrowDisabled: {
+    opacity: 0.35,
+  },
+  navCenter: {
+    alignItems: 'center',
+    flex: 1,
+    paddingHorizontal: SPACING.sm,
+  },
+  navDayTitle: {
+    fontFamily: FONTS.extraBold,
+    fontSize: 16.5,
+    color: COLORS.textPrimary,
+  },
+  navDaySub: {
+    fontFamily: FONTS.medium,
+    fontSize: 11.5,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  scrollContent: {
+    padding: SPACING.lg,
+    paddingBottom: SPACING.xxl,
+  },
+  calorieCard: {
+    borderRadius: RADIUS.xl,
+    padding: SPACING.lg,
+    marginBottom: SPACING.lg,
+    ...SHADOWS.md,
+  },
+  calorieTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.md,
+  },
+  calorieLabel: {
+    fontFamily: FONTS.bold,
+    fontSize: 10,
+    letterSpacing: 0.9,
+    color: COLORS.primarySoft,
+  },
+  calorieBigRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    marginTop: 4,
+    gap: 5,
+  },
+  calorieBig: {
+    fontFamily: FONTS.extraBold,
+    fontSize: 28,
+    color: COLORS.textInverse,
+  },
+  calorieTarget: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13,
+    color: '#D1FAE5',
+  },
+  proteinPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.full,
+  },
+  proteinPillText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+    color: COLORS.textInverse,
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: RADIUS.full,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    overflow: 'hidden',
+    marginBottom: 10,
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: '#A7F3D0',
+    borderRadius: RADIUS.full,
+  },
+  calorieFoot: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    color: '#ECFDF5',
+    lineHeight: 16,
+  },
+  slotCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    marginBottom: SPACING.lg,
+    overflow: 'hidden',
+    ...SHADOWS.sm,
+  },
+  slotHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: SPACING.md,
+  },
+  slotIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: SPACING.md,
+  },
+  slotInfo: {
+    flex: 1,
+    paddingRight: SPACING.sm,
+  },
+  slotTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: COLORS.text,
+  slotTitle: {
+    fontFamily: FONTS.extraBold,
+    fontSize: 15.5,
+    color: COLORS.textPrimary,
+  },
+  slotKcalChip: {
+    backgroundColor: COLORS.accentLight,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: RADIUS.full,
+  },
+  slotKcalText: {
+    fontFamily: FONTS.bold,
+    fontSize: 10.5,
+    color: COLORS.accentDark,
+  },
+  slotSubtitle: {
+    fontFamily: FONTS.regular,
+    fontSize: 11.8,
+    color: COLORS.textSecondary,
+    marginTop: 2,
   },
   toggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
     gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADIUS.full,
   },
-  toggleBtnDisable: {
+  toggleBtnOff: {
     backgroundColor: COLORS.dangerLight,
   },
-  toggleBtnEnable: {
+  toggleBtnOn: {
     backgroundColor: COLORS.primaryLight,
   },
   toggleBtnText: {
+    fontFamily: FONTS.bold,
+    fontSize: 11.5,
+  },
+  slotBody: {
+    paddingHorizontal: SPACING.md,
+    paddingBottom: SPACING.md,
+    paddingTop: SPACING.sm,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
+    backgroundColor: '#FAFDFB',
+  },
+  disabledBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+  },
+  disabledText: {
+    flex: 1,
+    fontFamily: FONTS.regular,
     fontSize: 12,
-    fontWeight: '700',
-  },
-  disabledNotice: {
-    fontSize: 13,
     color: COLORS.textSecondary,
-    fontStyle: 'italic',
+    lineHeight: 18,
   },
-  dishRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    padding: 12,
-    borderRadius: 12,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  dishName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.text,
-    marginBottom: 5,
-  },
-  dishMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  catBadge: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
-    marginRight: 8,
-  },
-  catBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  shelfHint: {
-    fontSize: 11,
-    color: COLORS.textSecondary,
-  },
-  actionBtns: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  swapBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.infoLight,
-    paddingHorizontal: 8,
-    paddingVertical: 5,
-    borderRadius: 8,
-    gap: 4,
-  },
-  swapText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.info,
-  },
-  removeBtn: {
-    padding: 4,
-  },
-  addBtn: {
+  addMealBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
     borderWidth: 1.5,
     borderStyle: 'dashed',
-    borderColor: COLORS.primary,
-    borderRadius: 12,
-    paddingVertical: 10,
-    marginTop: 4,
-    gap: 6,
+    borderColor: COLORS.primarySoft,
+    backgroundColor: COLORS.primaryLight,
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
   },
-  addBtnText: {
+  addMealText: {
+    fontFamily: FONTS.bold,
     fontSize: 13,
-    fontWeight: '700',
     color: COLORS.primaryDark,
   },
 });

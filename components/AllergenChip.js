@@ -1,34 +1,41 @@
-// components/AllergenChip.js
-// Çoklu seçim yapılabilen modern alerjen kartı
+/**
+ * Modern Alerjen Seçim Kartı (components/AllergenChip.js)
+ */
 
 import React from 'react';
 import { TouchableOpacity, View, Text, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../utils/theme';
+import { COLORS, FONTS, RADIUS, SPACING, SHADOWS } from '../utils/theme';
 
 export default function AllergenChip({ item, selected, onToggle }) {
   return (
     <TouchableOpacity
-      style={[styles.card, selected && styles.cardSelected]}
+      activeOpacity={0.8}
       onPress={() => onToggle(item.name)}
-      activeOpacity={0.75}
+      style={[styles.card, selected && styles.cardSelected]}
     >
-      <View style={styles.leftRow}>
-        <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
-          {selected && <Ionicons name="checkmark" size={16} color="#FFFFFF" />}
-        </View>
-        <View style={styles.textContainer}>
-          <Text style={[styles.title, selected && styles.titleSelected]}>
-            {item.name}
-          </Text>
-          <Text style={styles.desc}>{item.description}</Text>
-        </View>
+      <View style={[styles.iconBox, selected && styles.iconBoxSelected]}>
+        <Ionicons
+          name={item.icon}
+          size={21}
+          color={selected ? COLORS.danger : COLORS.primaryDeep}
+        />
       </View>
-      {selected && (
-        <View style={styles.badge}>
-          <Text style={styles.badgeText}>Hariç Tutulur</Text>
-        </View>
-      )}
+
+      <View style={styles.info}>
+        <Text style={[styles.name, selected && styles.nameSelected]}>
+          {item.name}
+        </Text>
+        <Text style={styles.description} numberOfLines={2}>
+          {item.description}
+        </Text>
+      </View>
+
+      <View style={[styles.checkbox, selected && styles.checkboxSelected]}>
+        {selected ? (
+          <Ionicons name="checkmark" size={15} color={COLORS.textInverse} />
+        ) : null}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -37,64 +44,61 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.card,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.lg,
     borderWidth: 1.5,
-    borderColor: COLORS.border,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 10,
+    borderColor: COLORS.borderLight,
+    padding: SPACING.md,
+    marginBottom: SPACING.sm + 2,
+    ...SHADOWS.sm,
   },
   cardSelected: {
+    backgroundColor: COLORS.dangerLight,
     borderColor: COLORS.danger,
-    backgroundColor: '#FFF5F5',
   },
-  leftRow: {
-    flexDirection: 'row',
+  iconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: COLORS.primaryLight,
     alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: SPACING.md,
+  },
+  iconBoxSelected: {
+    backgroundColor: '#FFE4E6',
+  },
+  info: {
     flex: 1,
+    paddingRight: SPACING.sm,
+  },
+  name: {
+    fontFamily: FONTS.bold,
+    fontSize: 15,
+    color: COLORS.textPrimary,
+    marginBottom: 2,
+  },
+  nameSelected: {
+    color: COLORS.danger,
+  },
+  description: {
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    lineHeight: 17,
   },
   checkbox: {
     width: 24,
     height: 24,
-    borderRadius: 7,
+    borderRadius: 8,
     borderWidth: 2,
-    borderColor: '#CBD5E1',
+    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: COLORS.surface,
   },
   checkboxSelected: {
     backgroundColor: COLORS.danger,
     borderColor: COLORS.danger,
-  },
-  textContainer: {
-    flex: 1,
-  },
-  title: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.text,
-  },
-  titleSelected: {
-    color: '#991B1B',
-  },
-  desc: {
-    fontSize: 12,
-    color: COLORS.textSecondary,
-    marginTop: 2,
-  },
-  badge: {
-    backgroundColor: COLORS.dangerLight,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    marginLeft: 8,
-  },
-  badgeText: {
-    color: COLORS.danger,
-    fontSize: 11,
-    fontWeight: '700',
   },
 });

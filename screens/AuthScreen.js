@@ -1,5 +1,7 @@
-// screens/AuthScreen.js
-// Kullanıcı kayıt ve giriş ekranı (SQLite users tablosuna bağlı)
+/**
+ * Modern Giriş ve Kayıt Ekranı (screens/AuthScreen.js)
+ * Zümrüt gradient üst karşılama, Plus Jakarta Sans tipografi ve SQLite `users` doğrulaması.
+ */
 
 import React, { useState } from 'react';
 import {
@@ -7,249 +9,411 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
-  StyleSheet,
   KeyboardAvoidingView,
   Platform,
-  Alert,
   ScrollView,
+  StyleSheet,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../utils/theme';
+import { COLORS, FONTS, RADIUS, SPACING, SHADOWS } from '../utils/theme';
 import { loginUser, registerUser } from '../database/db';
+import CustomButton from '../components/CustomButton';
 
 export default function AuthScreen({ onAuthSuccess }) {
-  const [isRegister, setIsRegister] = useState(false);
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const isRegister = mode === 'register';
+
+  const switchMode = (newMode) => {
+    setMode(newMode);
+    setError('');
+  };
+
   const handleSubmit = async () => {
-    if (!email.trim() || !password.trim() || (isRegister && !fullName.trim())) {
-      Alert.alert('Eksik Bilgi', 'Lütfen tüm alanları eksiksiz doldurun.');
+    setError('');
+
+    if (isRegister && fullName.trim().length < 2) {
+      setError('Lütfen adınızı ve soyadınızı girin.');
       return;
     }
-
+    if (!email.trim() || !email.includes('@')) {
+      setError('Lütfen geçerli bir e-posta adresi girin.');
+      return;
+    }
     if (password.length < 4) {
-      Alert.alert('Geçersiz Şifre', 'Şifreniz en az 4 karakter olmalıdır.');
+      setError('Şifre en az 4 karakter olmalıdır.');
       return;
     }
 
     setLoading(true);
     try {
       if (isRegister) {
-        const newUser = await registerUser(fullName, email, password);
-        // Yeni kayıt olan kullanıcıyı doğrudan alerjen onboarding ekranına yönlendir
+        const newUser = await registerUser({ fullName, email, password });
         onAuthSuccess(newUser, true);
       } else {
-        const user = await loginUser(email, password);
-        onAuthSuccess(user, false);
+        const user = await loginUser({ email, password });
+        const needsOnboarding = user.onboarding_completed === 0;
+        onAuthSuccess(user, needsOnboarding);
       }
-    } catch (error) {
-      Alert.alert('İşlem Başarısız', error.message || 'Bir hata oluştu.');
+    } catch (err) {
+      setError(err.message || 'Bir hata oluştu. Lütfen tekrar deneyin.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
+    <SafeAreaView style={styles.safeArea}>
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        {/* Logo ve Başlık */}
-        <View style={styles.brandBox}>
-          <View style={styles.iconCircle}>
-            <Ionicons name="restaurant" size={38} color="#FFFFFF" />
-          </View>
-          <Text style={styles.appTitle}>Akıllı Yemek Takvimi</Text>
-          <Text style={styles.appSubtitle}>
-            30 Günlük Dengeli Menü & Sanal Buzdolabı
-          </Text>
-        </View>
-
-        {/* Form Kartı */}
-        <View style={styles.card}>
-          {/* Sekme Seçici */}
-          <View style={styles.tabRow}>
-            <TouchableOpacity
-              style={[styles.tabBtn, !isRegister && styles.tabBtnActive]}
-              onPress={() => setIsRegister(false)}
-            >
-              <Text style={[styles.tabText, !isRegister && styles.tabTextActive]}>
-                Giriş Yap
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.tabBtn, isRegister && styles.tabBtnActive]}
-              onPress={() => setIsRegister(true)}
-            >
-              <Text style={[styles.tabText, isRegister && styles.tabTextActive]}>
-                Kayıt Ol
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {isRegister && (
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>Ad Soyad</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Örn: Ahmet Yılmaz"
-                placeholderTextColor="#94A3B8"
-                value={fullName}
-                onChangeText={setFullName}
-              />
-            </View>
-          )}
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>E-posta</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="ornek@mail.com"
-              placeholderTextColor="#94A3B8"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              value={email}
-              onChangeText={setEmail}
-            />
-          </View>
-
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>Şifre</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="••••••••"
-              placeholderTextColor="#94A3B8"
-              secureTextEntry
-              value={password}
-              onChangeText={setPassword}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.submitBtn, loading && { opacity: 0.65 }]}
-            onPress={handleSubmit}
-            disabled={loading}
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Yenilikçi Gradient Marka Alanı */}
+          <LinearGradient
+            colors={COLORS.gradientHero}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={styles.heroCard}
           >
-            <Text style={styles.submitBtnText}>
-              {loading
-                ? 'Lütfen bekleyin...'
-                : isRegister
-                ? 'Hesap Oluştur ve Devam Et'
-                : 'Giriş Yap'}
+            <View style={styles.logoGlass}>
+              <Ionicons name="restaurant" size={30} color={COLORS.textInverse} />
+            </View>
+            <Text style={styles.brandBadge}>AKILLI BESLENME ASİSTANI</Text>
+            <Text style={styles.appTitle}>Buzdolabı</Text>
+            <Text style={styles.appSubtitle}>
+              Kişi sayısına, kalori hedefine ve raf ömrüne göre 30 günlük akıllı yemek takvimi
             </Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+          </LinearGradient>
+
+          {/* Form Kartı */}
+          <View style={styles.card}>
+            {/* Modern Pill Sekme Seçici */}
+            <View style={styles.segmentWrap}>
+              <TouchableOpacity
+                onPress={() => switchMode('login')}
+                style={[styles.segmentBtn, !isRegister && styles.segmentBtnActive]}
+              >
+                <Text
+                  style={[
+                    styles.segmentText,
+                    !isRegister && styles.segmentTextActive,
+                  ]}
+                >
+                  Giriş Yap
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => switchMode('register')}
+                style={[styles.segmentBtn, isRegister && styles.segmentBtnActive]}
+              >
+                <Text
+                  style={[
+                    styles.segmentText,
+                    isRegister && styles.segmentTextActive,
+                  ]}
+                >
+                  Kayıt Ol
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {isRegister ? (
+              <View style={styles.field}>
+                <Text style={styles.label}>Ad Soyad</Text>
+                <View style={styles.inputWrap}>
+                  <Ionicons
+                    name="person-outline"
+                    size={18}
+                    color={COLORS.textMuted}
+                    style={styles.inputIcon}
+                  />
+                  <TextInput
+                    value={fullName}
+                    onChangeText={setFullName}
+                    placeholder="Örn: Miray Özdemir"
+                    placeholderTextColor={COLORS.textMuted}
+                    style={styles.input}
+                    autoCapitalize="words"
+                  />
+                </View>
+              </View>
+            ) : null}
+
+            <View style={styles.field}>
+              <Text style={styles.label}>E-posta Adresi</Text>
+              <View style={styles.inputWrap}>
+                <Ionicons
+                  name="mail-outline"
+                  size={18}
+                  color={COLORS.textMuted}
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="ornek@eposta.com"
+                  placeholderTextColor={COLORS.textMuted}
+                  style={styles.input}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </View>
+            </View>
+
+            <View style={styles.field}>
+              <Text style={styles.label}>Şifre</Text>
+              <View style={styles.inputWrap}>
+                <Ionicons
+                  name="lock-closed-outline"
+                  size={18}
+                  color={COLORS.textMuted}
+                  style={styles.inputIcon}
+                />
+                <TextInput
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="En az 4 karakter"
+                  placeholderTextColor={COLORS.textMuted}
+                  style={styles.input}
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={20}
+                    color={COLORS.textMuted}
+                  />
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            {error ? (
+              <View style={styles.errorBox}>
+                <Ionicons name="alert-circle" size={18} color={COLORS.danger} />
+                <Text style={styles.errorText}>{error}</Text>
+              </View>
+            ) : null}
+
+            <CustomButton
+              title={isRegister ? 'Hesap Oluştur ve Kişiselleştir' : 'Giriş Yap'}
+              icon={isRegister ? 'arrow-forward' : 'log-in-outline'}
+              onPress={handleSubmit}
+              loading={loading}
+              style={styles.submitBtn}
+            />
+
+            <TouchableOpacity
+              onPress={() => switchMode(isRegister ? 'login' : 'register')}
+              style={styles.switchLink}
+            >
+              <Text style={styles.switchLinkText}>
+                {isRegister
+                  ? 'Zaten hesabın var mı? Giriş yap'
+                  : 'Hesabın yok mu? Hemen kayıt ol'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Modern Özellik Hapları */}
+          <View style={styles.featuresRow}>
+            {[
+              { icon: 'people-outline', label: 'Aile Porsiyonu' },
+              { icon: 'flame-outline', label: 'Kalori Hesabı' },
+              { icon: 'snow-outline', label: 'Sanal Buzdolabı' },
+            ].map((feat) => (
+              <View key={feat.label} style={styles.featurePill}>
+                <Ionicons name={feat.icon} size={15} color={COLORS.primaryDeep} />
+                <Text style={styles.featureText}>{feat.label}</Text>
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  flex: {
+    flex: 1,
   },
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: 22,
+    padding: SPACING.lg,
+    paddingVertical: SPACING.xl,
   },
-  brandBox: {
+  heroCard: {
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
     alignItems: 'center',
-    marginBottom: 28,
+    marginBottom: SPACING.lg,
+    ...SHADOWS.lg,
   },
-  iconCircle: {
-    width: 76,
-    height: 76,
-    borderRadius: 24,
-    backgroundColor: COLORS.primary,
+  logoGlass: {
+    width: 62,
+    height: 62,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.28)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 14,
-    elevation: 4,
+    marginBottom: SPACING.md,
+  },
+  brandBadge: {
+    fontFamily: FONTS.bold,
+    fontSize: 10.5,
+    letterSpacing: 1.2,
+    color: COLORS.primarySoft,
+    marginBottom: 4,
   },
   appTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.text,
+    fontFamily: FONTS.extraBold,
+    fontSize: 28,
+    color: COLORS.textInverse,
+    letterSpacing: -0.4,
   },
   appSubtitle: {
+    fontFamily: FONTS.regular,
     fontSize: 13,
-    color: COLORS.textSecondary,
-    marginTop: 4,
+    color: '#D1FAE5',
     textAlign: 'center',
+    marginTop: 6,
+    lineHeight: 19,
   },
   card: {
-    backgroundColor: COLORS.card,
-    borderRadius: 20,
-    padding: 20,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.xl,
+    padding: SPACING.xl,
     borderWidth: 1,
-    borderColor: COLORS.border,
-    elevation: 3,
+    borderColor: COLORS.borderLight,
+    ...SHADOWS.md,
   },
-  tabRow: {
+  segmentWrap: {
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
-    borderRadius: 12,
+    backgroundColor: COLORS.surfaceAlt,
+    borderRadius: RADIUS.md,
     padding: 4,
-    marginBottom: 20,
+    marginBottom: SPACING.lg,
   },
-  tabBtn: {
+  segmentBtn: {
     flex: 1,
-    paddingVertical: 10,
+    paddingVertical: 11,
+    borderRadius: RADIUS.sm,
     alignItems: 'center',
-    borderRadius: 10,
   },
-  tabBtnActive: {
-    backgroundColor: COLORS.card,
-    elevation: 1,
+  segmentBtnActive: {
+    backgroundColor: COLORS.surface,
+    ...SHADOWS.sm,
   },
-  tabText: {
-    fontSize: 14,
-    fontWeight: '600',
+  segmentText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 13.5,
     color: COLORS.textSecondary,
   },
-  tabTextActive: {
-    color: COLORS.primaryDark,
-    fontWeight: '700',
+  segmentTextActive: {
+    fontFamily: FONTS.bold,
+    color: COLORS.primaryForest,
   },
-  inputGroup: {
-    marginBottom: 14,
+  field: {
+    marginBottom: SPACING.md,
   },
   label: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.text,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    color: COLORS.textPrimary,
     marginBottom: 6,
   },
-  input: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
+  inputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    borderRadius: RADIUS.md,
+    borderWidth: 1.2,
     borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
-    fontSize: 15,
-    color: COLORS.text,
+    paddingHorizontal: SPACING.md,
+    height: 50,
+  },
+  inputIcon: {
+    marginRight: SPACING.sm,
+  },
+  input: {
+    flex: 1,
+    fontFamily: FONTS.medium,
+    fontSize: 14.5,
+    color: COLORS.textPrimary,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.dangerLight,
+    borderWidth: 1,
+    borderColor: COLORS.dangerBorder,
+    borderRadius: RADIUS.md,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  errorText: {
+    flex: 1,
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.5,
+    color: COLORS.danger,
   },
   submitBtn: {
-    backgroundColor: COLORS.primary,
-    borderRadius: 14,
-    height: 52,
+    marginTop: SPACING.xs,
+  },
+  switchLink: {
+    alignItems: 'center',
+    marginTop: SPACING.lg,
+  },
+  switchLinkText: {
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    color: COLORS.primaryDeep,
+  },
+  featuresRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: SPACING.lg,
+  },
+  featurePill: {
+    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 10,
+    gap: 5,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderLight,
+    borderRadius: RADIUS.full,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
   },
-  submitBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
+  featureText: {
+    fontFamily: FONTS.semiBold,
+    fontSize: 11,
+    color: COLORS.textSecondary,
   },
 });

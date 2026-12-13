@@ -1,201 +1,138 @@
-// screens/AllergenScreen.js
-// İlk kayıtta onboarding olarak açılır; ayrıca Profil/Ayarlar sekmesinden sonradan güncellenebilir
+/**
+ * Alerjen Düzenleme Ekranı (screens/AllergenScreen.js)
+ * Profil ekranından doğrudan alerjen listesini güncellemek için kullanılır.
+ */
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
   ScrollView,
-  TouchableOpacity,
   StyleSheet,
   Alert,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { ALLERGEN_LIST, COLORS } from '../utils/theme';
-import AllergenChip from '../components/AllergenChip';
+import { COLORS, FONTS, RADIUS, SPACING } from '../utils/theme';
+import { showAlert } from '../utils/platformAlert';
+import { ALLERGEN_OPTIONS } from '../utils/constants';
 import { getUserAllergens, saveUserAllergens } from '../database/db';
-import { generateMonthlyMealPlan } from '../utils/mealPlanner';
+import { generateAndSave30DayPlan } from '../utils/mealPlanner';
+import AllergenChip from '../components/AllergenChip';
+import CustomButton from '../components/CustomButton';
 
-export default function AllergenScreen({
-  user,
-  isOnboarding = false,
-  onCompleteOnboarding,
-  onLogout,
-}) {
-  const [selectedAllergens, setSelectedAllergens] = useState([]);
+export default function AllergenScreen({ user, navigation }) {
+  const [selected, setSelected] = useState([]);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    loadAllergens();
+    let active = true;
+    async function load() {
+      if (!user?.id) return;
+      const existing = await getUserAllergens(user.id);
+      if (active) setSelected(existing);
+    }
+    load();
+    return () => {
+      active = false;
+    };
   }, [user?.id]);
 
-  const loadAllergens = async () => {
-    if (!user?.id) return;
-    const saved = await getUserAllergens(user.id);
-    setSelectedAllergens(saved);
-  };
-
   const toggleAllergen = (name) => {
-    setSelectedAllergens((prev) =>
+    setSelected((prev) =>
       prev.includes(name) ? prev.filter((item) => item !== name) : [...prev, name]
     );
   };
 
-  const handleSave = async () => {
+  const handleSaveAndGenerate = async () => {
     setSaving(true);
     try {
-      await saveUserAllergens(user.id, selectedAllergens);
-      // Alerjenler güncellendiğinde 30 günlük takvimi yeni kurallarla oluştur
-      await generateMonthlyMealPlan(user.id);
-
-      if (isOnboarding && onCompleteOnboarding) {
-        onCompleteOnboarding();
-      } else {
-        Alert.alert(
-          'Ayarlar Güncellendi',
-          'Alerjen tercihleriniz kaydedildi ve 30 günlük yemek takviminiz güvenle yenilendi.'
-        );
-      }
-    } catch (error) {
-      Alert.alert('Hata', 'Alerjenler kaydedilirken bir sorun oluştu.');
+      await saveUserAllergens(user.id, selected);
+      const result = await generateAndSave30DayPlan(user.id, false);
+      showAlert(
+        'Alerjen Profiliniz Güncellendi',
+        `Seçiminize uygun ${result.safeMealsCount} güvenli yemek üzerinden 30 günlük takviminiz yenilendi.`,
+        [{ text: 'Tamam', onPress: () => navigation?.goBack() }]
+      );
+    } catch (err) {
+      showAlert('Hata', err.message || 'Alerjenler kaydedilirken bir sorun oluştu.');
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={styles.headerBox}>
-          <View style={styles.badge}>
-            <Ionicons name="shield-checkmark" size={16} color={COLORS.primaryDark} />
-            <Text style={styles.badgeText}>
-              {isOnboarding ? 'Adım 1 / 1 - Kişiselleştirme' : `Profil: ${user.full_name}`}
-            </Text>
-          </View>
-          <Text style={styles.title}>Alerjen Tercihleri</Text>
-          <Text style={styles.subtitle}>
-            Aile bireylerinde alerji veya hassasiyet oluşturan besinleri seçin. Bu
-            besinleri içeren yemekler 30 günlük takvimden tamamen çıkarılacaktır.
+    <SafeAreaView style={styles.safeArea} edges={['bottom']}>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.summaryBar}>
+          <Ionicons
+            name={selected.length > 0 ? 'warning' : 'checkmark-circle'}
+            size={18}
+            color={selected.length > 0 ? COLORS.danger : COLORS.primaryDeep}
+          />
+          <Text style={styles.summaryText}>
+            {selected.length === 0
+              ? 'Hiçbir alerjen seçilmedi (Tüm güvenli yemekler dahil)'
+              : `${selected.length} alerjen hariç tutulacak: ${selected.join(', ')}`}
           </Text>
         </View>
 
-        {/* Çoklu Seçim Alerjen Listesi */}
-        <View style={styles.listContainer}>
-          {ALLERGEN_LIST.map((item) => (
-            <AllergenChip
-              key={item.name}
-              item={item}
-              selected={selectedAllergens.includes(item.name)}
-              onToggle={toggleAllergen}
-            />
-          ))}
-        </View>
-
-        <TouchableOpacity
-          style={[styles.saveBtn, saving && { opacity: 0.7 }]}
-          onPress={handleSave}
-          disabled={saving}
-        >
-          {saving ? (
-            <ActivityIndicator color="#FFFFFF" />
-          ) : (
-            <>
-              <Ionicons name="sparkles" size={20} color="#FFFFFF" />
-              <Text style={styles.saveBtnText}>
-                {isOnboarding
-                  ? 'Kaydet ve 30 Günlük Takvimi Oluştur'
-                  : 'Değişiklikleri Kaydet ve Takvimi Yenile'}
-              </Text>
-            </>
-          )}
-        </TouchableOpacity>
-
-        {!isOnboarding && onLogout && (
-          <TouchableOpacity style={styles.logoutBtn} onPress={onLogout}>
-            <Ionicons name="log-out-outline" size={20} color={COLORS.danger} />
-            <Text style={styles.logoutText}>Oturumu Kapat</Text>
-          </TouchableOpacity>
-        )}
+        {ALLERGEN_OPTIONS.map((item) => (
+          <AllergenChip
+            key={item.name}
+            item={item}
+            selected={selected.includes(item.name)}
+            onToggle={toggleAllergen}
+          />
+        ))}
       </ScrollView>
+
+      <View style={styles.footer}>
+        <CustomButton
+          title="Alerjenleri Güncelle ve Takvimi Yenile"
+          icon="sparkles-outline"
+          onPress={handleSaveAndGenerate}
+          loading={saving}
+        />
+      </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  safeArea: {
     flex: 1,
     backgroundColor: COLORS.background,
   },
-  scroll: {
-    padding: 20,
-    paddingBottom: 36,
+  scrollContent: {
+    padding: SPACING.lg,
+    paddingBottom: SPACING.xxl,
   },
-  headerBox: {
-    marginBottom: 20,
-  },
-  badge: {
+  summaryBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
-    backgroundColor: COLORS.primaryLight,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 20,
-    marginBottom: 10,
-  },
-  badgeText: {
-    color: COLORS.primaryDark,
-    fontSize: 12,
-    fontWeight: '700',
-    marginLeft: 6,
-  },
-  title: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: COLORS.text,
-  },
-  subtitle: {
-    fontSize: 14,
-    color: COLORS.textSecondary,
-    lineHeight: 20,
-    marginTop: 6,
-  },
-  listContainer: {
-    marginBottom: 16,
-  },
-  saveBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: COLORS.primary,
-    borderRadius: 14,
-    height: 54,
-    gap: 8,
-    elevation: 2,
-  },
-  saveBtnText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  logoutBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 18,
-    paddingVertical: 14,
-    borderRadius: 14,
+    gap: 10,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADIUS.md,
     borderWidth: 1,
-    borderColor: COLORS.dangerLight,
-    backgroundColor: '#FFF5F5',
-    gap: 8,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    marginBottom: SPACING.lg,
   },
-  logoutText: {
-    color: COLORS.danger,
-    fontSize: 15,
-    fontWeight: '700',
+  summaryText: {
+    flex: 1,
+    fontFamily: FONTS.semiBold,
+    fontSize: 12.8,
+    color: COLORS.textPrimary,
+    lineHeight: 18,
+  },
+  footer: {
+    padding: SPACING.lg,
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.borderLight,
   },
 });
